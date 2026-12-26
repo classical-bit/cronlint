@@ -1,0 +1,10 @@
+name: Nightly Maintenance
+on:
+  schedule:
+    - cron: '0 2 * * *'
+    - cron: '30 2 * * 1'
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "ok"

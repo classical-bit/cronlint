@@ -1,0 +1,62 @@
+# cronlint
+
+A fast static checker and human-readable explainer CLI for cron expressions, CI schedules, and overlapping maintenance windows — written in Rust.
+
+## Features
+
+- **Standard 5-field cron & macros:** Parses `minute hour dom month dow` expressions (with named months/weekdays like `JAN`, `MON-FRI`) and `@yearly`, `@annually`, `@monthly`, `@weekly`, `@daily`, `@midnight`, `@hourly`.
+- **Static lint rules:** Catches subtle pitfalls before they hit production or CI:
+  - `E001` — Unreachable dates (e.g. Feb 31, Apr 31)
+  - `W001` — Day-of-month + day-of-week OR semantics quirk
+  - `W002` — Leap-day-only schedules (`29 2`)
+  - `W003` — Every-minute schedule warning
+  - `W004` — CI schedule faster than GitHub Actions' 5-minute minimum
+  - `W005` — Redundant `/1` step
+  - `W006` — Step larger than field range span
+  - `W007` — Redundant single-value range (e.g. `5-5`)
+  - `I001` — Day-of-month skipped in shorter selected months
+  - `I002` — Non-standard `7` for Sunday (`0` is more portable)
+  - `I003` — CI schedule firing on the top of the hour (queue contention)
+- **Human-readable explanations & previews:** Translates expressions into plain English and previews upcoming fire times with `--next N` and `--tz <IANA_TZ>`.
+- **Overlap detection:** Finds exact timestamp collisions or overlapping maintenance windows (`--overlap --window 45m --horizon 90d`) across two or more expressions or workflow entries.
+- **GitHub Actions integration:** Inspects `.github/workflows/*.yml` `on.schedule` blocks with `--file` and emits structured `--json` output for CI pipelines.
+
+## Installation
+
+```sh
+cargo install --path .
+```
+
+## Usage
+
+```sh
+# Lint, explain, and preview the next 5 fire times
+cronlint "0 2 * * 1-5" --next 5
+
+# Preview in a specific timezone
+cronlint "@daily" --next 3 --tz America/New_York
+
+# Detect overlapping maintenance windows
+cronlint --overlap "0 2 * * *" "30 2 * * 1" --window 45m --horizon 30d
+
+# Lint GitHub Actions workflow schedules and emit JSON
+cronlint --file .github/workflows/ci.yml --overlap --json
+```
+
+### Exit Codes
+
+- `0` — Clean (or warnings only when `--strict` is not set)
+- `1` — Parse/lint error, warnings under `--strict`, or detected overlap
+- `2` — Invalid CLI arguments or file I/O error
+
+## Development
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+## License
+
+[MIT](LICENSE)
