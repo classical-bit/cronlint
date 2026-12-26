@@ -1,5 +1,9 @@
 # cronlint
 
+[![CI](https://github.com/classical-bit/cronlint/actions/workflows/ci.yml/badge.svg)](https://github.com/classical-bit/cronlint/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/classical-bit/cronlint)](https://github.com/classical-bit/cronlint/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A fast static checker and human-readable explainer CLI for cron expressions, CI schedules, and overlapping maintenance windows — written in Rust.
 
 **Interactive Playground (WebAssembly):** `https://classical-bit.github.io/cronlint/` *(enabled once GitHub Pages is turned on in repository settings)*
@@ -45,6 +49,26 @@ cronlint --overlap "0 2 * * *@90m" "0 3 * * 1@15m" --horizon 30d
 # Lint GitHub Actions workflow files, directories, or globs and emit JSON
 cronlint --file .github/workflows/ --overlap --json
 cronlint --file ".github/workflows/*.yml" --ignore I003 --strict
+```
+
+### Sample Output
+
+```text
+$ cronlint "0 2 * * 1-5" --next 3 --from 2026-12-25T01:00:00Z
+Expression: 0 2 * * 1-5
+Meaning:    At 02:00, on weekdays (Monday–Friday)
+Next 3 run(s) (UTC):
+  - 2026-12-25T02:00:00+00:00
+  - 2026-12-28T02:00:00+00:00
+  - 2026-12-29T02:00:00+00:00
+
+$ cronlint --overlap "0 2 * * *@90m" "0 3 * * 1@15m" --horizon 8d --from 2026-12-20T00:00:00Z --quiet
+Expression: 0 2 * * *
+
+Expression: 0 3 * * 1
+
+Overlap check: 1 collision(s) detected (window=0s, horizon=691200s)
+  [overlap 900s] expr#1 (`0 2 * * *` @ 2026-12-21T02:00:00+00:00) overlaps expr#2 (`0 3 * * 1` @ 2026-12-21T03:00:00+00:00)
 ```
 
 ### Exit Codes
