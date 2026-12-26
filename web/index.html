@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>cronlint — Interactive Playground</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main class="container">
+      <header class="header">
+        <div>
+          <h1>cronlint</h1>
+          <p class="subtitle">
+            Static checker, explainer &amp; overlap detector for cron expressions and CI schedules — running locally in WebAssembly.
+          </p>
+        </div>
+        <div class="header-links">
+          <a href="https://github.com/classical-bit/cronlint" target="_blank" rel="noreferrer">GitHub</a>
+        </div>
+      </header>
+
+      <section class="panel">
+        <div class="toolbar">
+          <div class="tabs" role="tablist">
+            <button id="tab-expr" class="tab active" type="button" role="tab" aria-selected="true">Expressions</button>
+            <button id="tab-yaml" class="tab" type="button" role="tab" aria-selected="false">GitHub Actions YAML</button>
+          </div>
+          <div class="toolbar-actions">
+            <button id="btn-share" class="btn secondary" type="button">Copy Share Link</button>
+          </div>
+        </div>
+
+        <div id="expr-pane">
+          <label for="expr-input" class="field-label">
+            Cron expressions <span class="hint-inline">(one per line; optional <code>@45m</code> window suffix)</span>
+          </label>
+          <textarea id="expr-input" rows="3" spellcheck="false">0 2 * * *@90m
+0 3 * * 1@15m</textarea>
+          <div class="presets">
+            <span class="preset-label">Presets:</span>
+            <button class="chip" type="button" data-preset="weekday">Weekday 02:00</button>
+            <button class="chip" type="button" data-preset="dom-dow">DOM+DOW quirk</button>
+            <button class="chip" type="button" data-preset="feb31">Feb 31 error</button>
+            <button class="chip" type="button" data-preset="overlap">Overlapping windows</button>
+            <button class="chip" type="button" data-preset="ci">CI top-of-hour</button>
+          </div>
+        </div>
+
+        <div id="yaml-pane" class="hidden">
+          <label for="yaml-input" class="field-label">Paste a <code>.github/workflows/*.yml</code> file</label>
+          <textarea id="yaml-input" rows="9" spellcheck="false">name: Nightly Maintenance
+on:
+  schedule:
+    - cron: '0 2 * * *'
+    - cron: '30 2 * * 1'
+jobs:
+  run:
+    runs-on: ubuntu-latest</textarea>
+        </div>
+
+        <div class="controls">
+          <label class="control">
+            <span>Timezone</span>
+            <input id="tz-input" type="text" value="UTC" list="tz-list" />
+            <datalist id="tz-list">
+              <option value="UTC"></option>
+              <option value="America/New_York"></option>
+              <option value="America/Los_Angeles"></option>
+              <option value="Europe/London"></option>
+              <option value="Europe/Berlin"></option>
+              <option value="Asia/Kolkata"></option>
+              <option value="Asia/Tokyo"></option>
+            </datalist>
+          </label>
+          <label class="control">
+            <span>Next runs</span>
+            <input id="next-input" type="number" min="0" max="20" value="5" />
+          </label>
+          <label class="control">
+            <span>Shared window</span>
+            <input id="window-input" type="text" value="45m" placeholder="e.g. 0m, 45m, 1h" />
+          </label>
+          <label class="control">
+            <span>Horizon</span>
+            <input id="horizon-input" type="text" value="30d" placeholder="e.g. 30d, 90d" />
+          </label>
+          <label class="control">
+            <span>Ignore rules</span>
+            <input id="ignore-input" type="text" value="" placeholder="e.g. I003,W001" />
+          </label>
+        </div>
+
+        <div class="toggles">
+          <label class="toggle"><input id="overlap-toggle" type="checkbox" checked /> Check overlaps</label>
+          <label class="toggle"><input id="ci-toggle" type="checkbox" /> Apply CI rules</label>
+          <label class="toggle"><input id="strict-toggle" type="checkbox" /> Strict mode (warnings fail)</label>
+        </div>
+      </section>
+
+      <section id="status-bar" class="status-bar">Loading WebAssembly engine…</section>
+      <section id="results" class="results"></section>
+    </main>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
