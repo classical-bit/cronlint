@@ -2,6 +2,8 @@
 
 A fast static checker and human-readable explainer CLI for cron expressions, CI schedules, and overlapping maintenance windows — written in Rust.
 
+**Interactive Playground (WebAssembly):** `https://classical-bit.github.io/cronlint/` *(enabled once GitHub Pages is turned on in repository settings)*
+
 ## Features
 
 - **Standard 5-field cron & macros:** Parses `minute hour dom month dow` expressions (with named months/weekdays like `JAN`, `MON-FRI`) and `@yearly`, `@annually`, `@monthly`, `@weekly`, `@daily`, `@midnight`, `@hourly`.
