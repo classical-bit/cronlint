@@ -1,6 +1,6 @@
 [package]
 name = "cronlint"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.78"
 description = "A static checker and human-readable explainer CLI for cron expressions, CI schedules, and overlapping maintenance windows"
