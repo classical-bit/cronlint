@@ -1,18 +1,20 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use chrono_tz::Tz;
 use clap::Parser;
 use cronlint::cli::Cli;
 use cronlint::output::{render_json, render_text, CliReport, ReportSummary, ScheduleReport};
 use cronlint::{
-    explain, extract_workflow_schedules, find_overlaps, lint, next_runs, parse_duration, CronExpr,
-    LintContext, NamedSchedule, Severity,
+    expand_workflow_paths, explain, extract_workflow_schedules, find_overlaps, lint, next_runs,
+    parse_duration, split_expr_window, CronExpr, LintContext, NamedSchedule, Severity,
 };
+use std::collections::BTreeSet;
 use std::process::ExitCode;
 
 struct InputEntry {
     label: String,
     source: Option<String>,
     expr: String,
+    window: Option<Duration>,
     is_ci: bool,
 }
 
@@ -59,17 +61,40 @@ fn main() -> ExitCode {
         }
     };
 
+    let ignored_codes: BTreeSet<String> = cli
+        .ignore
+        .iter()
+        .map(|c| c.trim().to_ascii_uppercase())
+        .filter(|c| !c.is_empty())
+        .collect();
+
     let mut entries = Vec::new();
-    for (idx, expr) in cli.expressions.iter().enumerate() {
+    for (idx, raw_expr) in cli.expressions.iter().enumerate() {
+        let (expr, per_window) = match split_expr_window(raw_expr) {
+            Ok(parts) => parts,
+            Err(err) => {
+                eprintln!("error: invalid window suffix in `{raw_expr}`: {err}");
+                return ExitCode::from(2);
+            }
+        };
         entries.push(InputEntry {
             label: format!("expr#{}", idx + 1),
             source: None,
-            expr: expr.clone(),
+            expr: expr.to_string(),
+            window: per_window,
             is_ci: false,
         });
     }
 
-    for path in &cli.files {
+    let expanded_files = match expand_workflow_paths(&cli.files) {
+        Ok(paths) => paths,
+        Err(err) => {
+            eprintln!("error: {err}");
+            return ExitCode::from(2);
+        }
+    };
+
+    for path in &expanded_files {
         match extract_workflow_schedules(path) {
             Ok(found) => {
                 for ws in found {
@@ -77,6 +102,7 @@ fn main() -> ExitCode {
                         label: format!("{}#{}", ws.workflow_name, ws.index),
                         source: Some(ws.path),
                         expr: ws.cron,
+                        window: None,
                         is_ci: true,
                     });
                 }
@@ -102,7 +128,10 @@ fn main() -> ExitCode {
     for entry in entries {
         match CronExpr::parse(&entry.expr) {
             Ok(parsed) => {
-                let diags = lint(&parsed, LintContext { is_ci: entry.is_ci });
+                let diags: Vec<_> = lint(&parsed, LintContext { is_ci: entry.is_ci })
+                    .into_iter()
+                    .filter(|d| !ignored_codes.contains(&d.code.to_ascii_uppercase()))
+                    .collect();
                 for d in &diags {
                     match d.severity {
                         Severity::Error => errors += 1,
@@ -126,6 +155,7 @@ fn main() -> ExitCode {
                 parsed_for_overlap.push(NamedSchedule {
                     label: entry.label.clone(),
                     expr: parsed,
+                    window: entry.window,
                 });
 
                 schedule_reports.push(ScheduleReport {

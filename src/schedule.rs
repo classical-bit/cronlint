@@ -6,7 +6,7 @@ const MAX_LOOKAHEAD_YEARS: i32 = 100;
 
 /// Compute the next `count` fire times strictly after `from` in the given timezone.
 pub fn next_runs(expr: &CronExpr, from: DateTime<Tz>, count: usize) -> Vec<DateTime<Tz>> {
-    if count == 0 {
+    if count == 0 || !has_any_valid_date(expr) {
         return Vec::new();
     }
 
@@ -72,6 +72,21 @@ pub fn next_runs(expr: &CronExpr, from: DateTime<Tz>, count: usize) -> Vec<DateT
     }
 
     results
+}
+
+fn has_any_valid_date(expr: &CronExpr) -> bool {
+    if expr.dom.is_wildcard {
+        return true;
+    }
+    expr.month.values.iter().any(|&m| {
+        let max_day = match m {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 => 29,
+            _ => 31,
+        };
+        expr.dom.values.iter().any(|&d| d <= max_day)
+    })
 }
 
 fn day_matches(expr: &CronExpr, dom: u8, dow: u8) -> bool {

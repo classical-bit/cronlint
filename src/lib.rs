@@ -10,8 +10,12 @@ pub mod workflow;
 pub use explain::explain;
 pub use lint::{lint, Diagnostic, LintContext, Severity};
 pub use overlap::{
-    find_overlaps, parse_duration, DurationError, NamedSchedule, OverlapEvent, OverlapReport,
+    find_overlaps, parse_duration, split_expr_window, DurationError, NamedSchedule, OverlapEvent,
+    OverlapReport,
 };
 pub use parser::{CronExpr, CronField, FieldKind, FieldSegment, ParseError, SegmentBase};
 pub use schedule::next_runs;
-pub use workflow::{extract_from_str, extract_workflow_schedules, WorkflowError, WorkflowSchedule};
+pub use workflow::{
+    expand_workflow_paths, extract_from_str, extract_workflow_schedules, WorkflowError,
+    WorkflowSchedule,
+};

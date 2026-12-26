@@ -36,11 +36,13 @@ cronlint "0 2 * * 1-5" --next 5
 # Preview in a specific timezone
 cronlint "@daily" --next 3 --tz America/New_York
 
-# Detect overlapping maintenance windows
+# Detect overlapping maintenance windows (shared --window or per-schedule @duration)
 cronlint --overlap "0 2 * * *" "30 2 * * 1" --window 45m --horizon 30d
+cronlint --overlap "0 2 * * *@90m" "0 3 * * 1@15m" --horizon 30d
 
-# Lint GitHub Actions workflow schedules and emit JSON
-cronlint --file .github/workflows/ci.yml --overlap --json
+# Lint GitHub Actions workflow files, directories, or globs and emit JSON
+cronlint --file .github/workflows/ --overlap --json
+cronlint --file ".github/workflows/*.yml" --ignore I003 --strict
 ```
 
 ### Exit Codes

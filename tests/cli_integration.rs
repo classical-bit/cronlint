@@ -90,3 +90,58 @@ fn usage_error_exits_two() {
     let mut cmd = Command::cargo_bin("cronlint").unwrap();
     cmd.assert().code(2);
 }
+
+#[test]
+fn ignores_suppressed_rule_codes() {
+    let mut cmd = Command::cargo_bin("cronlint").unwrap();
+    cmd.args(["0 3 15 * 5", "--strict", "--ignore", "w001"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("W001").not());
+}
+
+#[test]
+fn supports_per_schedule_window_suffix() {
+    let mut cmd = Command::cargo_bin("cronlint").unwrap();
+    let output = cmd
+        .args([
+            "--overlap",
+            "0 2 * * *@90m",
+            "0 3 * * 1@15m",
+            "--horizon",
+            "8d",
+            "--from",
+            "2026-12-20T00:00:00Z",
+            "--json",
+        ])
+        .assert()
+        .code(1)
+        .get_output()
+        .stdout
+        .clone();
+
+    let json: serde_json::Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(json["summary"]["collisions"], 1);
+    assert_eq!(json["overlap"]["collisions"][0]["overlap_seconds"], 900);
+}
+
+#[test]
+fn accepts_workflow_directory() {
+    let dir = fixture_path("workflows");
+    let mut cmd = Command::cargo_bin("cronlint").unwrap();
+    cmd.args([
+        "--file",
+        dir.to_str().unwrap(),
+        "--overlap",
+        "--window",
+        "45m",
+        "--horizon",
+        "10d",
+        "--from",
+        "2026-12-20T00:00:00Z",
+        "--json",
+    ])
+    .assert()
+    .code(1)
+    .stdout(predicate::str::contains("Nightly Maintenance"));
+}

@@ -10,6 +10,8 @@ use thiserror::Error;
 pub struct NamedSchedule {
     pub label: String,
     pub expr: CronExpr,
+    /// Optional per-schedule maintenance window duration overriding the global `--window`.
+    pub window: Option<Duration>,
 }
 
 /// A single detected collision between two schedule occurrences.
@@ -42,6 +44,24 @@ pub enum DurationError {
         "invalid duration `{0}` (expected forms like `30m`, `1h`, `1h30m`, `90s`, `30d`, `1y`)"
     )]
     Invalid(String),
+}
+
+/// Split an optional trailing `@<duration>` window suffix from a cron expression.
+///
+/// Examples:
+/// - `"0 2 * * *@45m"` -> `("0 2 * * *", Some(45m))`
+/// - `"@daily@1h"` -> `("@daily", Some(1h))`
+/// - `"@daily"` -> `("@daily", None)`
+/// - `"0 2 * * *"` -> `("0 2 * * *", None)`
+pub fn split_expr_window(input: &str) -> Result<(&str, Option<Duration>), DurationError> {
+    let trimmed = input.trim();
+    if let Some((expr_part, dur_part)) = trimmed.rsplit_once('@') {
+        if !expr_part.is_empty() {
+            let dur = parse_duration(dur_part)?;
+            return Ok((expr_part.trim(), Some(dur)));
+        }
+    }
+    Ok((trimmed, None))
 }
 
 /// Parse a simple human duration like `0m`, `45m`, `1h`, `1h30m`, `30d`, or `1y`.
@@ -95,8 +115,9 @@ pub fn parse_duration(input: &str) -> Result<Duration, DurationError> {
 
 /// Detect collisions across two or more schedules within `[from, from + horizon]`.
 ///
-/// When `window` is zero, only exact start-timestamp collisions are reported.
-/// When `window > 0`, half-open `[start, start + window)` interval overlaps are reported.
+/// Each schedule uses its own [`NamedSchedule::window`] if present, falling back to `window`.
+/// When both windows are zero, only exact start-timestamp collisions are reported.
+/// Otherwise, half-open `[start, start + window)` interval overlaps (or point containment) are reported.
 pub fn find_overlaps(
     schedules: &[NamedSchedule],
     from: DateTime<Tz>,
@@ -105,7 +126,7 @@ pub fn find_overlaps(
     max_events: usize,
 ) -> OverlapReport {
     let end = from + horizon;
-    let window_secs = window.num_seconds().max(0);
+    let default_window_secs = window.num_seconds().max(0);
     let horizon_secs = horizon.num_seconds().max(0);
 
     // Collect occurrences within the horizon for each schedule.
@@ -134,19 +155,29 @@ pub fn find_overlaps(
     let mut truncated = false;
 
     for i in 0..schedules.len() {
+        let a_win = schedules[i].window.unwrap_or(window);
+        let a_win_secs = a_win.num_seconds().max(0);
+
         for j in (i + 1)..schedules.len() {
+            let b_win = schedules[j].window.unwrap_or(window);
+            let b_win_secs = b_win.num_seconds().max(0);
+
             let runs_a = &all_runs[i];
             let runs_b = &all_runs[j];
             let mut b_start_idx = 0usize;
 
             for &a_start in runs_a {
-                let a_end = a_start + window;
+                let a_end = a_start + Duration::seconds(a_win_secs);
 
                 while b_start_idx < runs_b.len() {
-                    let b_end = runs_b[b_start_idx] + window;
-                    if (window_secs == 0 && runs_b[b_start_idx] < a_start)
-                        || (window_secs > 0 && b_end <= a_start)
-                    {
+                    let b_start = runs_b[b_start_idx];
+                    let b_end = b_start + Duration::seconds(b_win_secs);
+                    let passed = if b_win_secs == 0 {
+                        b_start < a_start
+                    } else {
+                        b_end <= a_start
+                    };
+                    if passed {
                         b_start_idx += 1;
                     } else {
                         break;
@@ -156,51 +187,70 @@ pub fn find_overlaps(
                 let mut k = b_start_idx;
                 while k < runs_b.len() {
                     let b_start = runs_b[k];
-                    let b_end = b_start + window;
+                    let b_end = b_start + Duration::seconds(b_win_secs);
 
-                    if window_secs == 0 {
-                        if b_start > a_start {
-                            break;
-                        }
-                        if b_start == a_start {
-                            total_collisions += 1;
-                            if collisions.len() < max_events {
-                                collisions.push(OverlapEvent {
-                                    first_label: schedules[i].label.clone(),
-                                    first_expr: schedules[i].expr.raw.clone(),
-                                    first_start: a_start.to_rfc3339(),
-                                    second_label: schedules[j].label.clone(),
-                                    second_expr: schedules[j].expr.raw.clone(),
-                                    second_start: b_start.to_rfc3339(),
-                                    overlap_seconds: 0,
-                                });
+                    let overlap_secs = match (a_win_secs, b_win_secs) {
+                        (0, 0) => {
+                            if b_start > a_start {
+                                break;
+                            }
+                            if b_start == a_start {
+                                Some(0)
                             } else {
-                                truncated = true;
+                                None
                             }
                         }
-                    } else {
-                        if b_start >= a_end {
-                            break;
-                        }
-                        let overlap_start = a_start.max(b_start);
-                        let overlap_end = a_end.min(b_end);
-                        if overlap_start < overlap_end {
-                            total_collisions += 1;
-                            if collisions.len() < max_events {
-                                collisions.push(OverlapEvent {
-                                    first_label: schedules[i].label.clone(),
-                                    first_expr: schedules[i].expr.raw.clone(),
-                                    first_start: a_start.to_rfc3339(),
-                                    second_label: schedules[j].label.clone(),
-                                    second_expr: schedules[j].expr.raw.clone(),
-                                    second_start: b_start.to_rfc3339(),
-                                    overlap_seconds: (overlap_end - overlap_start).num_seconds(),
-                                });
-                            } else {
-                                truncated = true;
+                        (0, _) => {
+                            if b_start > a_start {
+                                break;
                             }
+                            if b_start <= a_start && a_start < b_end {
+                                Some(0)
+                            } else {
+                                None
+                            }
+                        }
+                        (_, 0) => {
+                            if b_start >= a_end {
+                                break;
+                            }
+                            if a_start <= b_start && b_start < a_end {
+                                Some(0)
+                            } else {
+                                None
+                            }
+                        }
+                        (_, _) => {
+                            if b_start >= a_end {
+                                break;
+                            }
+                            let overlap_start = a_start.max(b_start);
+                            let overlap_end = a_end.min(b_end);
+                            if overlap_start < overlap_end {
+                                Some((overlap_end - overlap_start).num_seconds())
+                            } else {
+                                None
+                            }
+                        }
+                    };
+
+                    if let Some(secs) = overlap_secs {
+                        total_collisions += 1;
+                        if collisions.len() < max_events {
+                            collisions.push(OverlapEvent {
+                                first_label: schedules[i].label.clone(),
+                                first_expr: schedules[i].expr.raw.clone(),
+                                first_start: a_start.to_rfc3339(),
+                                second_label: schedules[j].label.clone(),
+                                second_expr: schedules[j].expr.raw.clone(),
+                                second_start: b_start.to_rfc3339(),
+                                overlap_seconds: secs,
+                            });
+                        } else {
+                            truncated = true;
                         }
                     }
+
                     k += 1;
                 }
             }
@@ -208,7 +258,7 @@ pub fn find_overlaps(
     }
 
     OverlapReport {
-        window_seconds: window_secs,
+        window_seconds: default_window_secs,
         horizon_seconds: horizon_secs,
         total_collisions,
         truncated,
@@ -229,6 +279,21 @@ mod tests {
     }
 
     #[test]
+    fn splits_per_schedule_window_suffix() {
+        assert_eq!(
+            split_expr_window("0 2 * * *@45m").unwrap(),
+            ("0 2 * * *", Some(Duration::minutes(45)))
+        );
+        assert_eq!(
+            split_expr_window("@daily@1h30m").unwrap(),
+            ("@daily", Some(Duration::minutes(90)))
+        );
+        assert_eq!(split_expr_window("@daily").unwrap(), ("@daily", None));
+        assert_eq!(split_expr_window("0 2 * * *").unwrap(), ("0 2 * * *", None));
+        assert!(split_expr_window("0 2 * * *@bad").is_err());
+    }
+
+    #[test]
     fn parses_durations() {
         assert_eq!(parse_duration("0m").unwrap(), Duration::seconds(0));
         assert_eq!(parse_duration("45m").unwrap(), Duration::minutes(45));
@@ -245,10 +310,12 @@ mod tests {
             NamedSchedule {
                 label: "backup".to_string(),
                 expr: CronExpr::parse("0 2 * * *").unwrap(),
+                window: None,
             },
             NamedSchedule {
                 label: "cleanup".to_string(),
                 expr: CronExpr::parse("0 2 * * 1").unwrap(),
+                window: None,
             },
         ];
 
@@ -269,10 +336,12 @@ mod tests {
             NamedSchedule {
                 label: "db-backup".to_string(),
                 expr: CronExpr::parse("0 2 * * *").unwrap(),
+                window: None,
             },
             NamedSchedule {
                 label: "reindex".to_string(),
                 expr: CronExpr::parse("30 2 * * 1").unwrap(),
+                window: None,
             },
         ];
 
@@ -288,15 +357,43 @@ mod tests {
     }
 
     #[test]
+    fn detects_asymmetric_per_schedule_windows() {
+        let schedules = vec![
+            NamedSchedule {
+                label: "long-backup".to_string(),
+                expr: CronExpr::parse("0 2 * * *").unwrap(),
+                window: Some(Duration::minutes(90)),
+            },
+            NamedSchedule {
+                label: "short-job".to_string(),
+                expr: CronExpr::parse("0 3 * * 1").unwrap(),
+                window: Some(Duration::minutes(15)),
+            },
+        ];
+
+        let report = find_overlaps(
+            &schedules,
+            utc("2026-12-20T00:00:00Z"),
+            Duration::minutes(0),
+            Duration::days(8),
+            10,
+        );
+        assert_eq!(report.total_collisions, 1);
+        assert_eq!(report.collisions[0].overlap_seconds, 900);
+    }
+
+    #[test]
     fn disjoint_windows_do_not_collide() {
         let schedules = vec![
             NamedSchedule {
                 label: "a".to_string(),
                 expr: CronExpr::parse("0 2 * * *").unwrap(),
+                window: None,
             },
             NamedSchedule {
                 label: "b".to_string(),
                 expr: CronExpr::parse("0 4 * * *").unwrap(),
+                window: None,
             },
         ];
 

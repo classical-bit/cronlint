@@ -37,9 +37,13 @@ pub struct Cli {
     #[arg(long = "max-overlaps", default_value_t = 20, value_name = "N")]
     pub max_overlaps: usize,
 
-    /// Inspect GitHub Actions workflow YAML files for `on.schedule` blocks (repeatable)
+    /// Inspect GitHub Actions workflow YAML files, directories, or globs (repeatable)
     #[arg(short = 'f', long = "file", value_name = "PATH")]
     pub files: Vec<PathBuf>,
+
+    /// Suppress specific lint rule codes (e.g. --ignore I003 --ignore W001 or --ignore I003,W001)
+    #[arg(long = "ignore", value_name = "CODE", value_delimiter = ',')]
+    pub ignore: Vec<String>,
 
     /// Treat warnings as failures (exit code 1)
     #[arg(long = "strict")]

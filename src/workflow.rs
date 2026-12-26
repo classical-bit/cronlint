@@ -1,6 +1,7 @@
 use serde_yml::Value;
+use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 /// A cron schedule entry extracted from a GitHub Actions workflow YAML file.
@@ -26,6 +27,82 @@ pub enum WorkflowError {
         #[source]
         source: serde_yml::Error,
     },
+    #[error("invalid glob pattern `{pattern}`: {message}")]
+    Glob { pattern: String, message: String },
+}
+
+/// Expand file paths, directories (recursively finding `*.yml`/`*.yaml`), and glob patterns.
+pub fn expand_workflow_paths(inputs: &[PathBuf]) -> Result<Vec<PathBuf>, WorkflowError> {
+    let mut seen = BTreeSet::new();
+    let mut results = Vec::new();
+
+    for input in inputs {
+        let s = input.to_string_lossy();
+        if s.contains('*') || s.contains('?') || s.contains('[') {
+            let paths = glob::glob(&s).map_err(|err| WorkflowError::Glob {
+                pattern: s.to_string(),
+                message: err.msg.to_string(),
+            })?;
+            let mut matched = Vec::new();
+            for entry in paths {
+                let path = entry.map_err(|err| WorkflowError::Io {
+                    path: err.path().display().to_string(),
+                    source: err.into(),
+                })?;
+                if path.is_file() {
+                    matched.push(path);
+                }
+            }
+            matched.sort();
+            for path in matched {
+                if seen.insert(path.clone()) {
+                    results.push(path);
+                }
+            }
+        } else if input.is_dir() {
+            let mut dir_files = Vec::new();
+            collect_yaml_files(input, &mut dir_files)?;
+            dir_files.sort();
+            for path in dir_files {
+                if seen.insert(path.clone()) {
+                    results.push(path);
+                }
+            }
+        } else if seen.insert(input.clone()) {
+            results.push(input.clone());
+        }
+    }
+
+    Ok(results)
+}
+
+fn collect_yaml_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), WorkflowError> {
+    let entries = fs::read_dir(dir).map_err(|source| WorkflowError::Io {
+        path: dir.display().to_string(),
+        source,
+    })?;
+
+    for entry in entries {
+        let entry = entry.map_err(|source| WorkflowError::Io {
+            path: dir.display().to_string(),
+            source,
+        })?;
+        let path = entry.path();
+        if path.is_dir() {
+            collect_yaml_files(&path, out)?;
+        } else if path.is_file() {
+            let is_yaml = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.eq_ignore_ascii_case("yml") || e.eq_ignore_ascii_case("yaml"))
+                .unwrap_or(false);
+            if is_yaml {
+                out.push(path);
+            }
+        }
+    }
+
+    Ok(())
 }
 
 /// Extract all `on.schedule[].cron` entries from a GitHub Actions workflow file.
@@ -102,6 +179,7 @@ pub fn extract_from_str(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::tempdir;
 
     #[test]
     fn extracts_multiple_schedules() {
@@ -134,5 +212,23 @@ jobs: {}
 "#;
         let items = extract_from_str("push.yml", yaml).unwrap();
         assert!(items.is_empty());
+    }
+
+    #[test]
+    fn expands_directory_and_glob() {
+        let dir = tempdir().unwrap();
+        let a = dir.path().join("a.yml");
+        let b = dir.path().join("b.yaml");
+        let c = dir.path().join("ignore.txt");
+        fs::write(&a, "name: A\n").unwrap();
+        fs::write(&b, "name: B\n").unwrap();
+        fs::write(&c, "not yaml").unwrap();
+
+        let from_dir = expand_workflow_paths(&[dir.path().to_path_buf()]).unwrap();
+        assert_eq!(from_dir, vec![a.clone(), b.clone()]);
+
+        let pattern = dir.path().join("*.yml");
+        let from_glob = expand_workflow_paths(&[pattern]).unwrap();
+        assert_eq!(from_glob, vec![a]);
     }
 }
