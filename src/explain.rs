@@ -105,10 +105,7 @@ fn describe_dom(dom: &CronField) -> String {
     if let Some(step) = simple_wildcard_step(dom) {
         return format!("every {step} days of the month");
     }
-    format!(
-        "day {} of the month",
-        join_list(&dom.values, ordinal)
-    )
+    format!("day {} of the month", join_list(&dom.values, ordinal))
 }
 
 fn describe_dow(dow: &CronField) -> String {
